@@ -123,7 +123,7 @@ const defaults={
   "Apple":"https://books.apple.com/us/search?term={ISBN}",
   ...NEWLINKS
 };
-const KEY="distState2",APIKEY="sheetApiUrl2",DATEKEY="distManualDates1";
+const KEY="distState2",APIKEY="sheetApiUrl2",DATEKEY="distManualDates1",DONEKEY="distDoneAt1";
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const LK=n=>n;
@@ -136,6 +136,7 @@ const uid=()=>"b"+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 /* 수동 날짜(시트 O열과 완전 분리) 저장소 */
 function loadManualDates(){try{return JSON.parse(localStorage.getItem(DATEKEY)||"{}");}catch(e){return {};}}
 function saveManualDate(id,val){const d=loadManualDates();if(val)d[id]=val;else delete d[id];try{localStorage.setItem(DATEKEY,JSON.stringify(d));}catch(e){}}
+function loadDoneDates(){try{return JSON.parse(localStorage.getItem(DONEKEY)||"{}");}catch(e){return {};}}
 
 const mk=(r,t="",a="",i="")=>({id:uid(),row:null,region:r,title:t,author:a,isbn:i,kind:"",dist:"",doneAt:0,sent:false,applied:"",ch:CH[r].map(([name])=>({name,status:"none",done:false,noteUrl:""}))});
 function seedBook(region,row,title,author,isbn,kind,applied,sent,states){const b=mk(region,title,author,isbn);b.row=row;b.id="r"+row;b.kind=kind;b.applied=applied;b.sent=!!sent;b.ch.forEach(c=>{const st=states[c.name]?"done":"none";c.status=st;c.done=st==="done";});return b;}
@@ -186,9 +187,9 @@ function normServer(d){
       }),
       doneAt:0
     };
-    if(book.sent&&book.ch.every(c=>c.status==="done")){
-      book.doneAt=book.applied?new Date(book.applied+"T00:00:00").getTime():Date.now();
-    }
+    const doneDates=loadDoneDates();
+    if(isDone(book,rg)){book.doneAt=Number(doneDates[id])||Date.now();doneDates[id]=book.doneAt;}
+    try{localStorage.setItem(DONEKEY,JSON.stringify(doneDates));}catch(e){}
     out[rg].push(book);
   });
   return out;
@@ -289,7 +290,7 @@ function setMode(){document.body.classList.toggle("viewer",!canEdit);document.bo
 function cacheLocal(){try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){}}
 function save(){syncAll();cacheLocal();}
 async function reload(){if(!apiUrl)return;try{const d=await jsonpGet(apiUrl);S=normServer(d);pending.forEach(b=>{if(!b.row)S[b.region].push(b);});cacheLocal();connected=true;setMode();renderFn();}catch(e){connected=false;setMode();renderFn();}}
-async function boot(){canEdit=!forceView;let local=null;try{local=JSON.parse(localStorage.getItem(KEY)||"null");}catch(e){}if(local&&(local.domestic||local.global)){S=normLegacy(local);setMode();renderFn();}if(apiUrl){setStatus("● 시트 동기화 중...");try{const d=await jsonpGet(apiUrl);S=normServer(d);cacheLocal();connected=true;setMode();renderFn();}catch(e){connected=false;setMode();setStatus("● 시트 연결 실패 · 로컬 캐시로 열렸습니다");renderFn();}}else{connected=false;setMode();renderFn();}}
+async function boot(){canEdit=!forceView;let local=null;try{local=JSON.parse(localStorage.getItem(KEY)||"null");}catch(e){}if(local&&(local.domestic||local.global)){S=normLegacy(local);syncAll();setMode();renderFn();}if(apiUrl){setStatus("● 시트 동기화 중...");try{const d=await jsonpGet(apiUrl);S=normServer(d);cacheLocal();connected=true;setMode();renderFn();}catch(e){connected=false;setMode();setStatus("● 시트 연결 실패 · 로컬 캐시로 열렸습니다");renderFn();}}else{connected=false;setMode();renderFn();}}
 function addBook(){if(!canEdit)return;const q=$("search");if(q)q.value="";const b=mk(region);S[region].push(b);pending.set(b.id,b);save();renderFn();const el=document.querySelector(`[data-edit="title"][data-id="${b.id}"]`);if(el){el.scrollIntoView({block:"center"});el.focus();}}
 function armDelete(id){if(sel===id){const r=rOf(id);const b=findBook(id);S[r]=S[r].filter(x=>x.id!==id);pending.delete(id);sel=null;save();renderFn();if(apiUrl&&b.row){post({op:"remove",row:b.row}).then(()=>setTimeout(reload,600));}else{try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){}}return;}sel=id;renderFn();setTimeout(()=>{if(sel===id){sel=null;renderFn();}},4000);}
 function toast(m){let t=$("toast");if(!t){t=document.createElement("div");t.id="toast";t.className="toast";document.body.appendChild(t);}t.textContent=m;t.classList.add("show");clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove("show"),6000);}
@@ -364,7 +365,7 @@ function initDrag(){document.querySelectorAll("[data-drag]").forEach(h=>h.onpoin
  const end=ev=>{cancelAnimationFrame(raf);h.removeEventListener("pointermove",move);h.removeEventListener("pointerup",end);h.removeEventListener("pointercancel",end);card.classList.remove("dragging");document.body.classList.remove("drag-on");clear();if(ev.type==="pointerup"&&tgt){const arr=S[region],from=arr.findIndex(b=>b.id===id);if(from>-1){const b=arr.splice(from,1)[0];let t=arr.findIndex(x=>x.id===tgt.dataset.id);if(t<0)t=arr.length;arr.splice(after?t+1:t,0,b);save();if(apiUrl)post({op:"order",rows:arr.map(x=>x.row).filter(Boolean)});else{try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){}}renderFn()}}};
  h.addEventListener("pointermove",move);h.addEventListener("pointerup",end);h.addEventListener("pointercancel",end)})}
 function isDone(b,r){const v=visIdx(b,r);return !!b.sent&&v.every(j=>(b.ch[j].status==="done"||b.ch[j].done))}
-function syncAll(){["domestic","global"].forEach(r=>S[r].forEach(b=>{const d=isDone(b,r);if(d&&!b.doneAt){b.doneAt=b.applied?new Date(b.applied+"T00:00:00").getTime():Date.now()}else if(!d&&b.doneAt){b.doneAt=0}}));}
+function syncAll(){const dates=loadDoneDates();["domestic","global"].forEach(r=>S[r].forEach(b=>{if(isDone(b,r)){if(!dates[b.id])dates[b.id]=Date.now();b.doneAt=Number(dates[b.id]);}else{delete dates[b.id];b.doneAt=0;}}));try{localStorage.setItem(DONEKEY,JSON.stringify(dates));}catch(e){}}
 function pick(b,opts,cur,attr){const v=!canEdit;if(cur){const o=opts.find(x=>x[0]===cur);if(!o)return"";return v?`<span class="pill sel">${o[1]}</span>`:`<button class="pill sel" ${attr}="${cur}" data-id="${b.id}" title="다시 누르면 선택이 풀려요">${o[1]}</button>`}return v?"":opts.map(([k,l])=>`<button class="pill" ${attr}="${k}" data-id="${b.id}">${l}</button>`).join("")}
 function kindRow(b,opts){const v=!canEdit,id=b.id;if(v||(b.kind&&opts.some(x=>x[0]===b.kind)))return"";return `<div class="opts">${opts.map(([k,l])=>`<button class="pill" data-kind="${k}" data-id="${id}">${l}</button>`).join("")}</div>`}
 function kindTop(b,opts){const o=opts.find(x=>x[0]===b.kind);if(!o)return"";return !canEdit?`<span class="pill sel">${o[1]}</span>`:`<button class="pill sel" data-kind="${o[0]}" data-id="${b.id}" title="다시 누르면 선택이 풀려요">${o[1]}</button>`}
